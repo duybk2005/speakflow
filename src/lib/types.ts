@@ -162,6 +162,7 @@ export interface AppSettings {
   voiceId: string;
   speechRate: number;
   autoPlayPartner: boolean;
+  progressiveCaptions: boolean;
   partnerStyle: PartnerStyle;
   nativeDropFrequency: NativeDropFrequency;
   userProfile: string;
@@ -177,6 +178,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceId: "en-US-AndrewNeural",
   speechRate: 1.0,
   autoPlayPartner: true,
+  progressiveCaptions: true,
   partnerStyle: "us-casual",
   nativeDropFrequency: "medium",
   userProfile: "",

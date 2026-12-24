@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { voicePlayer } from "@/lib/audio-player";
 import { VoiceRecorder } from "@/lib/audio-recorder";
+import { LiveSpeechPreview } from "@/lib/live-speech";
 import {
   buildGeminiHeaders,
   loadSessions,
@@ -45,6 +46,7 @@ import {
   WordChoiceUpgrade,
 } from "@/lib/types";
 import { DeepCoachingModal } from "@/components/DeepCoachingModal";
+import { ProgressiveText } from "@/components/ProgressiveText";
 import { VoiceTestBench } from "@/components/VoiceTestBench";
 
 function makeId(): string {
@@ -73,8 +75,12 @@ export function PartnerChat() {
   const [expandedUpgrades, setExpandedUpgrades] = useState<Record<string, boolean>>({});
   const [proLoadingTurnId, setProLoadingTurnId] = useState<string | null>(null);
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
+  const [speakingProgress, setSpeakingProgress] = useState(1);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [animateUserTurnId, setAnimateUserTurnId] = useState<string | null>(null);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const liveSpeechRef = useRef<LiveSpeechPreview | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
 
@@ -99,8 +105,10 @@ export function PartnerChat() {
       }
     );
     recorderRef.current = new VoiceRecorder();
+    liveSpeechRef.current = new LiveSpeechPreview();
     return () => {
       active = false;
+      liveSpeechRef.current?.stop();
       recorderRef.current?.cancel();
       voicePlayer.stop();
     };
@@ -110,7 +118,7 @@ export function PartnerChat() {
     if (activeSession) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [activeSession?.turns.length, sending, activeSession]);
+  }, [activeSession?.turns.length, sending, isRecording, activeSession]);
 
   function getFocusWords(): string[] {
     return vocab
@@ -127,13 +135,21 @@ export function PartnerChat() {
   async function speakReply(text: string, turnId: string, overrideSettings?: AppSettings) {
     const s = overrideSettings ?? settings;
     setSpeakingTurnId(turnId);
+    setSpeakingProgress(s.progressiveCaptions ? 0 : 1);
     await voicePlayer.speak(text, {
       provider: s.ttsProvider,
       voiceId: s.voiceId,
       rate: s.speechRate,
       apiHeaders: buildGeminiHeaders(s),
-      onEnd: () => setSpeakingTurnId((cur) => (cur === turnId ? null : cur)),
+      onProgress: (ratio) => {
+        if (s.progressiveCaptions) setSpeakingProgress(ratio);
+      },
+      onEnd: () => {
+        setSpeakingProgress(1);
+        setSpeakingTurnId((cur) => (cur === turnId ? null : cur));
+      },
     });
+    setSpeakingProgress(1);
     setSpeakingTurnId((cur) => (cur === turnId ? null : cur));
   }
 
@@ -290,6 +306,10 @@ export function PartnerChat() {
         s.id === updatedSession.id ? updatedSession : s
       );
       await persistSessions(nextSessions);
+      setLiveTranscript("");
+      if (currentSettings.progressiveCaptions) {
+        setAnimateUserTurnId(userTurn.id);
+      }
 
       // Auto-save Vietnamese code-switching rescues into Vocab Vault
       let nextVocab = vocab;
@@ -361,9 +381,14 @@ export function PartnerChat() {
     if (!isRecording) {
       voicePlayer.stop();
       setSpeakingTurnId(null);
+      setSpeakingProgress(1);
+      setLiveTranscript("");
       try {
         await recorder.start((level) => setAudioLevel(level));
         setIsRecording(true);
+        if (settings.progressiveCaptions) {
+          liveSpeechRef.current?.start((txt) => setLiveTranscript(txt));
+        }
       } catch (err) {
         setErrorMsg(
           err instanceof Error
@@ -372,11 +397,13 @@ export function PartnerChat() {
         );
       }
     } else {
+      liveSpeechRef.current?.stop();
       try {
         const result = await recorder.stop();
         setIsRecording(false);
         setAudioLevel(0);
         if (result.durationMs < 400) {
+          setLiveTranscript("");
           setErrorMsg("Ghi âm ngắn quá, bạn thử bấm nói dài hơn chút nhé!");
           return;
         }
@@ -388,6 +415,7 @@ export function PartnerChat() {
       } catch (err) {
         setIsRecording(false);
         setAudioLevel(0);
+        setLiveTranscript("");
         setErrorMsg(
           err instanceof Error ? err.message : "Lỗi dừng ghi âm."
         );
@@ -750,8 +778,10 @@ export function PartnerChat() {
             type="button"
             onClick={() => {
               voicePlayer.stop();
+              liveSpeechRef.current?.stop();
               recorderRef.current?.cancel();
               setIsRecording(false);
+              setLiveTranscript("");
               setActiveSessionId(null);
             }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/5 text-zinc-300 hover:bg-white/10"
@@ -789,10 +819,24 @@ export function PartnerChat() {
             const dropSaved =
               turn.nativeDrop &&
               savedPhraseKeys.has(turn.nativeDrop.phrase.trim().toLowerCase());
+            const isStreamingAi =
+              settings.progressiveCaptions &&
+              speakingTurnId === turn.id &&
+              speakingProgress < 1;
             return (
               <div key={turn.id} className="space-y-2 pr-6">
                 <div className="rounded-2xl rounded-tl-md border border-white/10 bg-[#14141a] p-3.5 text-sm leading-relaxed text-zinc-100">
-                  <p>{turn.text}</p>
+                  <p>
+                    {isStreamingAi ? (
+                      <ProgressiveText
+                        text={turn.text}
+                        enabled={true}
+                        progress={speakingProgress}
+                      />
+                    ) : (
+                      turn.text
+                    )}
+                  </p>
                   <div className="mt-2.5 flex items-center gap-2">
                     <button
                       type="button"
@@ -811,6 +855,15 @@ export function PartnerChat() {
                       />
                       Nghe
                     </button>
+                    {isStreamingAi && (
+                      <button
+                        type="button"
+                        onClick={() => setSpeakingProgress(1)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-zinc-400 hover:text-white"
+                      >
+                        Hiện hết
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={proLoadingTurnId === turn.id}
@@ -893,10 +946,24 @@ export function PartnerChat() {
           }
 
           // USER TURN
+          const shouldAnimateUser =
+            settings.progressiveCaptions && animateUserTurnId === turn.id;
           return (
             <div key={turn.id} className="space-y-2 pl-6">
               <div className="ml-auto rounded-2xl rounded-tr-md bg-indigo-600/90 p-3.5 text-sm leading-relaxed text-white">
-                <p>{turn.text}</p>
+                <p>
+                  {shouldAnimateUser ? (
+                    <ProgressiveText
+                      key={turn.id}
+                      text={turn.text}
+                      enabled={true}
+                      animateReveal={true}
+                      wordDelayMs={55}
+                    />
+                  ) : (
+                    turn.text
+                  )}
+                </p>
                 {turn.challengeCompleted && (
                   <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
                     🎉 Bạn vừa dùng chuẩn Native Drop!
@@ -1053,6 +1120,29 @@ export function PartnerChat() {
             </div>
           );
         })}
+
+        {(isRecording || (sending && liveTranscript)) &&
+          settings.progressiveCaptions && (
+            <div className="space-y-1 pl-6">
+              <div className="ml-auto w-fit max-w-full rounded-2xl rounded-tr-md border border-indigo-400/35 bg-indigo-500/20 px-3.5 py-2.5 text-sm leading-relaxed text-indigo-100">
+                {liveTranscript ? (
+                  <span>
+                    {liveTranscript}
+                    {isRecording && (
+                      <span
+                        aria-hidden="true"
+                        className="ml-1 inline-block h-3.5 w-1 animate-pulse rounded-full bg-indigo-300 align-middle"
+                      />
+                    )}
+                  </span>
+                ) : (
+                  <span className="italic text-indigo-200/80">
+                    Đang lắng nghe bạn nói...
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
         {sending && (
           <div className="flex items-center gap-2 rounded-2xl rounded-tl-md border border-white/10 bg-[#14141a] px-3.5 py-3 text-xs text-zinc-400 w-fit">

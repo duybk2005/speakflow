@@ -12,6 +12,7 @@ export interface SpeakOptions {
   rate: number;
   apiHeaders?: Record<string, string>;
   onStart?: () => void;
+  onProgress?: (ratio: number) => void;
   onEnd?: () => void;
 }
 
@@ -19,6 +20,8 @@ class VoicePlayer {
   private audioEl: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
   private activeObjectUrl: string | null = null;
+  private progressRafId: number | null = null;
+  private browserTimerId: number | null = null;
   private unlocked = false;
 
   private ensureAudioEl(): HTMLAudioElement | null {
@@ -77,7 +80,19 @@ class VoicePlayer {
     }
   }
 
+  private clearTimers(): void {
+    if (this.progressRafId !== null) {
+      cancelAnimationFrame(this.progressRafId);
+      this.progressRafId = null;
+    }
+    if (this.browserTimerId !== null) {
+      window.clearInterval(this.browserTimerId);
+      this.browserTimerId = null;
+    }
+  }
+
   stop(): void {
+    this.clearTimers();
     if (this.audioEl) {
       try {
         this.audioEl.pause();
@@ -105,10 +120,12 @@ class VoicePlayer {
     text: string,
     rate: number,
     onStart?: () => void,
-    onEnd?: () => void
+    onEnd?: () => void,
+    onProgress?: (ratio: number) => void
   ): Promise<{ ok: boolean; usedFallback: boolean }> {
     return new Promise((resolve) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        onProgress?.(1);
         onEnd?.();
         resolve({ ok: false, usedFallback: true });
         return;
@@ -116,7 +133,8 @@ class VoicePlayer {
 
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = "en-US";
-      utterance.rate = Math.max(0.7, Math.min(1.3, rate));
+      const safeRate = Math.max(0.7, Math.min(1.3, rate));
+      utterance.rate = safeRate;
 
       const voices = window.speechSynthesis.getVoices();
       const preferred =
@@ -125,12 +143,41 @@ class VoicePlayer {
         voices.find((v) => v.lang.startsWith("en"));
       if (preferred) utterance.voice = preferred;
 
-      utterance.onstart = () => onStart?.();
+      let boundaryFired = false;
+      const wordCount = Math.max(1, text.trim().split(/\s+/).length);
+      const estimatedDurationMs = Math.max(
+        800,
+        (wordCount / ((155 * safeRate) / 60)) * 1000
+      );
+      const startedAtRef = { val: 0 };
+
+      utterance.onstart = () => {
+        startedAtRef.val = Date.now();
+        onStart?.();
+        if (onProgress) {
+          onProgress(0.05);
+          this.browserTimerId = window.setInterval(() => {
+            if (boundaryFired) return;
+            const elapsed = Date.now() - startedAtRef.val;
+            onProgress(Math.min(0.95, elapsed / estimatedDurationMs));
+          }, 80);
+        }
+      };
+      utterance.onboundary = (event: SpeechSynthesisEvent) => {
+        if (!onProgress) return;
+        boundaryFired = true;
+        const pos = event.charIndex + (event.charLength || 1);
+        onProgress(Math.min(0.99, pos / Math.max(1, text.length)));
+      };
       utterance.onend = () => {
+        this.clearTimers();
+        onProgress?.(1);
         onEnd?.();
         resolve({ ok: true, usedFallback: true });
       };
       utterance.onerror = () => {
+        this.clearTimers();
+        onProgress?.(1);
         onEnd?.();
         resolve({ ok: false, usedFallback: true });
       };
@@ -146,6 +193,7 @@ class VoicePlayer {
     this.stop();
 
     if (!text.trim()) {
+      opts.onProgress?.(1);
       opts.onEnd?.();
       return { ok: false, usedFallback: false };
     }
@@ -155,7 +203,8 @@ class VoicePlayer {
         text,
         opts.rate,
         opts.onStart,
-        opts.onEnd
+        opts.onEnd,
+        opts.onProgress
       );
       return { ...res, usedFallback: false };
     }
@@ -196,10 +245,12 @@ class VoicePlayer {
         const finish = (ok: boolean, usedFallback: boolean, error?: string) => {
           if (settled) return;
           settled = true;
+          this.clearTimers();
           if (this.activeObjectUrl === url) {
             URL.revokeObjectURL(url);
             this.activeObjectUrl = null;
           }
+          opts.onProgress?.(1);
           opts.onEnd?.();
           resolve({ ok, usedFallback, error });
         };
@@ -210,13 +261,25 @@ class VoicePlayer {
         el.play()
           .then(() => {
             opts.onStart?.();
+            if (opts.onProgress) {
+              const tick = () => {
+                if (settled) return;
+                if (el.duration && Number.isFinite(el.duration) && el.duration > 0) {
+                  const ratio = Math.min(1, el.currentTime / el.duration + 0.03);
+                  opts.onProgress?.(ratio);
+                }
+                this.progressRafId = requestAnimationFrame(tick);
+              };
+              this.progressRafId = requestAnimationFrame(tick);
+            }
           })
           .catch(async (err) => {
             const fallback = await this.speakWithBrowser(
               text,
               opts.rate,
               opts.onStart,
-              undefined
+              undefined,
+              opts.onProgress
             );
             finish(
               fallback.ok,
@@ -231,7 +294,8 @@ class VoicePlayer {
         text,
         opts.rate,
         opts.onStart,
-        opts.onEnd
+        opts.onEnd,
+        opts.onProgress
       );
       return { ok: fallback.ok, usedFallback: true, error: message };
     }

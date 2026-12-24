@@ -504,6 +504,32 @@ export default function SettingsPage() {
             Nghe thử
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            updateField("progressiveCaptions", !settings.progressiveCaptions)
+          }
+          className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-zinc-950/60 px-3 py-2.5 text-left"
+        >
+          <div className="pr-2">
+            <p className="text-xs font-medium text-zinc-200">
+              Chữ hiện từ từ khi tôi nói & khi AI đọc
+            </p>
+            <p className="text-[10px] text-zinc-400">
+              Hiện từng từ theo nhịp nói & giọng đọc (tắt để hiện cả câu ngay)
+            </p>
+          </div>
+          <span
+            className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition ${
+              settings.progressiveCaptions
+                ? "bg-indigo-500 justify-end"
+                : "bg-zinc-700 justify-start"
+            }`}
+          >
+            <span className="h-4 w-4 rounded-full bg-white shadow" />
+          </span>
+        </button>
       </section>
 
       {/* 3. Personalization */}

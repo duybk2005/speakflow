@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { voicePlayer } from "@/lib/audio-player";
 import { VoiceRecorder } from "@/lib/audio-recorder";
+import { LiveSpeechPreview } from "@/lib/live-speech";
+import { ProgressiveText } from "@/components/ProgressiveText";
 import {
   buildGeminiHeaders,
   loadSettings,
@@ -68,8 +70,13 @@ export function ReflexDrill() {
   const timerRef = useRef<number | null>(null);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
+  const liveSpeechRef = useRef<LiveSpeechPreview | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [evalAnimKey, setEvalAnimKey] = useState("");
+  const [speakingTarget, setSpeakingTarget] = useState<"natural" | "native" | null>(null);
+  const [speakingProgress, setSpeakingProgress] = useState(1);
 
   const cardCountRef = useRef(0);
   const vaultCursorRef = useRef(0);
@@ -91,9 +98,11 @@ export function ReflexDrill() {
       setLoaded(true);
     });
     recorderRef.current = new VoiceRecorder();
+    liveSpeechRef.current = new LiveSpeechPreview();
     return () => {
       active = false;
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
+      liveSpeechRef.current?.stop();
       recorderRef.current?.cancel();
       voicePlayer.stop();
     };
@@ -244,6 +253,8 @@ export function ReflexDrill() {
       }
 
       const evalData: ReflexEvaluation = data.evaluation;
+      setLiveTranscript("");
+      setEvalAnimKey(`${Date.now()}`);
       setEvaluation(evalData);
       setStreak((s) => s + 1);
 
@@ -282,11 +293,20 @@ export function ReflexDrill() {
       setVocab(nextVocab);
 
       if (currentSettings.autoPlayPartner) {
+        setSpeakingTarget("natural");
+        setSpeakingProgress(currentSettings.progressiveCaptions ? 0 : 1);
         voicePlayer.speak(evalData.naturalVersion, {
           provider: currentSettings.ttsProvider,
           voiceId: currentSettings.voiceId,
           rate: currentSettings.speechRate,
           apiHeaders: buildGeminiHeaders(currentSettings),
+          onProgress: (ratio) => {
+            if (currentSettings.progressiveCaptions) setSpeakingProgress(ratio);
+          },
+          onEnd: () => {
+            setSpeakingProgress(1);
+            setSpeakingTarget(null);
+          },
         });
       }
     } catch {
@@ -304,9 +324,15 @@ export function ReflexDrill() {
 
     if (!isRecording) {
       voicePlayer.stop();
+      setSpeakingTarget(null);
+      setSpeakingProgress(1);
+      setLiveTranscript("");
       try {
         await recorder.start((level) => setAudioLevel(level));
         setIsRecording(true);
+        if (settings.progressiveCaptions) {
+          liveSpeechRef.current?.start((txt) => setLiveTranscript(txt));
+        }
       } catch (err) {
         setErrorMsg(
           err instanceof Error
@@ -315,11 +341,13 @@ export function ReflexDrill() {
         );
       }
     } else {
+      liveSpeechRef.current?.stop();
       try {
         const result = await recorder.stop();
         setIsRecording(false);
         setAudioLevel(0);
         if (result.durationMs < 400) {
+          setLiveTranscript("");
           setErrorMsg("Ghi âm hơi ngắn, bạn nói lại rõ hơn chút nhé!");
           return;
         }
@@ -330,6 +358,7 @@ export function ReflexDrill() {
       } catch (err) {
         setIsRecording(false);
         setAudioLevel(0);
+        setLiveTranscript("");
         setErrorMsg(err instanceof Error ? err.message : "Lỗi dừng ghi âm.");
       }
     }
@@ -343,13 +372,22 @@ export function ReflexDrill() {
     await submitEvaluation({ textInput: msg });
   }
 
-  function speakText(text: string) {
+  function speakText(text: string, target: "natural" | "native") {
     voicePlayer.unlock();
+    setSpeakingTarget(target);
+    setSpeakingProgress(settings.progressiveCaptions ? 0 : 1);
     voicePlayer.speak(text, {
       provider: settings.ttsProvider,
       voiceId: settings.voiceId,
       rate: settings.speechRate,
       apiHeaders: buildGeminiHeaders(settings),
+      onProgress: (ratio) => {
+        if (settings.progressiveCaptions) setSpeakingProgress(ratio);
+      },
+      onEnd: () => {
+        setSpeakingProgress(1);
+        setSpeakingTarget((cur) => (cur === target ? null : cur));
+      },
     });
   }
 
@@ -652,13 +690,24 @@ export function ReflexDrill() {
                   </div>
 
                   {isRecording ? (
-                    <div className="h-1.5 w-32 overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className="h-full rounded-full bg-emerald-400 transition-all duration-75"
-                        style={{
-                          width: `${Math.max(10, Math.round(audioLevel * 100))}%`,
-                        }}
-                      />
+                    <div className="flex w-full flex-col items-center gap-2">
+                      <div className="h-1.5 w-32 overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-all duration-75"
+                          style={{
+                            width: `${Math.max(10, Math.round(audioLevel * 100))}%`,
+                          }}
+                        />
+                      </div>
+                      {settings.progressiveCaptions && liveTranscript && (
+                        <p className="max-w-full rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3 py-1.5 text-center text-xs text-indigo-100">
+                          {liveTranscript}
+                          <span
+                            aria-hidden="true"
+                            className="ml-1 inline-block h-3 w-1 animate-pulse rounded-full bg-indigo-300 align-middle"
+                          />
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 text-[11px] text-zinc-400">
@@ -701,7 +750,15 @@ export function ReflexDrill() {
                   Bạn vừa nói
                 </p>
                 <p className="mt-0.5 text-sm font-medium text-white">
-                  &ldquo;{evaluation.userTranscript}&rdquo;
+                  &ldquo;
+                  <ProgressiveText
+                    key={evalAnimKey}
+                    text={evaluation.userTranscript}
+                    enabled={settings.progressiveCaptions}
+                    animateReveal={true}
+                    wordDelayMs={50}
+                  />
+                  &rdquo;
                 </p>
               </div>
 
@@ -740,12 +797,22 @@ export function ReflexDrill() {
                       Natural (Đời thường)
                     </p>
                     <p className="mt-0.5 text-sm font-medium text-white">
-                      &ldquo;{evaluation.naturalVersion}&rdquo;
+                      &ldquo;
+                      <ProgressiveText
+                        text={evaluation.naturalVersion}
+                        enabled={
+                          settings.progressiveCaptions &&
+                          speakingTarget === "natural" &&
+                          speakingProgress < 1
+                        }
+                        progress={speakingProgress}
+                      />
+                      &rdquo;
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => speakText(evaluation.naturalVersion)}
+                    onClick={() => speakText(evaluation.naturalVersion, "natural")}
                     className="shrink-0 rounded-lg bg-white/10 p-1.5 text-indigo-200 hover:bg-white/20"
                     aria-label="Nghe câu Natural"
                   >
@@ -759,12 +826,22 @@ export function ReflexDrill() {
                       Native / Slang (Chất bản xứ)
                     </p>
                     <p className="mt-0.5 text-sm font-medium text-white">
-                      &ldquo;{evaluation.nativeSlangVersion}&rdquo;
+                      &ldquo;
+                      <ProgressiveText
+                        text={evaluation.nativeSlangVersion}
+                        enabled={
+                          settings.progressiveCaptions &&
+                          speakingTarget === "native" &&
+                          speakingProgress < 1
+                        }
+                        progress={speakingProgress}
+                      />
+                      &rdquo;
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => speakText(evaluation.nativeSlangVersion)}
+                    onClick={() => speakText(evaluation.nativeSlangVersion, "native")}
                     className="shrink-0 rounded-lg bg-white/10 p-1.5 text-amber-200 hover:bg-white/20"
                     aria-label="Nghe câu Native"
                   >
