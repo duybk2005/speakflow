@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SpeakFlow — Personal English Partner (PWA cho iPhone)
 
-## Getting Started
+Ứng dụng web cá nhân hóa (PWA) giúp luyện **từ vựng sống**, **phản xạ bật câu (Việt → Anh)** và **hội thoại có AI Partner chủ động gợi mở** — thiết kế tối ưu cho **iPhone**.
 
-First, run the development server:
+## Tính năng chính
+- **Tab Partner:** Trò chuyện theo bối cảnh, hỗ trợ **chêm tiếng Việt khi bí từ** (Code-Switching Rescue), sửa lỗi dùng từ gọn nhẹ, thả **Native Drop** (slang/idiom bản xứ) định kỳ, nút 💡 gợi ý ý tưởng, **Ask Pro** & **Tổng kết Pro** (hỗ trợ cả Gemini Pro API lẫn Copy Prompt 0đ sang app Gemini Pro Web).
+- **Tab Reflex:** Luyện phản xạ dịch nhanh Việt → Anh (trộn 60% câu mới + 40% câu ép dùng lại từ trong Kho từ Vault), có chế độ đếm ngược **5 giây**.
+- **Tab Vault:** Kho từ cá nhân lưu trên máy (IndexedDB), gom tự động từ *Bí từ*, *Upgrade*, *Native Drop*, *Reflex*; hỗ trợ tự thêm từ & luyện phản xạ ngay.
+- **Tab Settings:** Cấu hình Dual-Model Gemini (Fast / Pro), giọng đọc Edge Neural TTS (miễn phí) hoặc Gemini TTS, tốc độ nói, gu giao tiếp & backup JSON.
+
+---
+
+## 1. Chạy thử trên máy tính
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
+Mở `http://localhost:3000`, vào tab **Settings**, dán Gemini API Key (lấy miễn phí tại https://aistudio.google.com/apikey) rồi bấm **Lưu**.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 2. Đưa lên Vercel (miễn phí) để dùng trên iPhone mọi lúc
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+iPhone bắt buộc trang web phải chạy qua **HTTPS** mới cho phép dùng Microphone. Vercel cung cấp HTTPS miễn phí:
 
-## Learn More
+1. Đưa thư mục `english-partner` lên 1 repository **GitHub** (để chế độ **Private** cho riêng tư).
+2. Vào https://vercel.com → đăng nhập bằng GitHub → bấm **Add New → Project** → chọn repo `english-partner`.
+3. Ở mục **Environment Variables**, thêm:
+   - `GEMINI_API_KEY`: mã `AIza...` của bạn (tùy chọn — hoặc nhập trực tiếp trên tab Settings của iPhone).
+   - `APP_PASSCODE`: *(khuyên dùng)* 1 mã PIN riêng để chỉ mình bạn mở được web.
+   - `GEMINI_PRO_API_KEY`: *(tùy chọn)* API key thứ 2 nếu có tài khoản Gemini Pro API riêng.
+4. Bấm **Deploy** và đợi ~1–2 phút → Vercel cấp cho bạn link `https://...vercel.app`.
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 3. Cài thành "App" ngoài màn hình chính iPhone
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Mở link `https://...vercel.app` bằng **Safari** trên iPhone *(lưu ý: dùng Safari, không dùng Chrome)*.
+2. Bấm nút **Chia sẻ (Share)** ở thanh dưới cùng (hình ô vuông có mũi tên chỉ lên).
+3. Cuộn xuống chọn **Thêm vào MH chính (Add to Home Screen)** → bấm **Thêm (Add)**.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Từ giờ bạn có icon **SpeakFlow** tràn viền ngay ngoài màn hình chính như app thật!
