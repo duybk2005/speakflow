@@ -9,6 +9,7 @@ import {
   buildReflexEvaluatePrompt,
   buildReflexGeneratePrompt,
 } from "@/lib/prompts";
+import { tryInlineEdgeTts } from "@/lib/tts-server";
 
 const StyleSchema = z.enum([
   "us-casual",
@@ -19,10 +20,19 @@ const StyleSchema = z.enum([
 
 const DifficultySchema = z.enum(["B1", "B2", "C1"]);
 
+const InlineTtsSchema = z
+  .object({
+    enabled: z.boolean(),
+    provider: z.enum(["edge", "gemini", "browser"]),
+    voiceId: z.string(),
+    rate: z.number(),
+  })
+  .optional();
+
 const GenerateActionSchema = z.object({
   action: z.literal("generate"),
   topicPrompt: z.string().trim().min(1).max(300),
-  difficulty: DifficultySchema.default("B2"),
+  difficulty: DifficultySchema.default("B1"),
   style: StyleSchema.default("us-casual"),
   targetVaultItem: z
     .object({
@@ -37,12 +47,13 @@ const GenerateActionSchema = z.object({
 const EvaluateActionSchema = z.object({
   action: z.literal("evaluate"),
   vietnameseSentence: z.string().trim().min(1).max(500),
-  difficulty: DifficultySchema.default("B2"),
+  difficulty: DifficultySchema.default("B1"),
   style: StyleSchema.default("us-casual"),
   targetVaultPhrase: z.string().trim().max(120).nullable().optional(),
   audioBase64: z.string().min(1).optional(),
   mimeType: z.string().optional(),
   textInput: z.string().trim().max(800).optional(),
+  inlineTts: InlineTtsSchema,
 });
 
 const ReflexRequestSchema = z.discriminatedUnion("action", [
@@ -115,7 +126,8 @@ export async function POST(req: NextRequest) {
         systemInstruction,
         userPrompt,
         schema: GenerateResponseSchema,
-        temperature: 0.9,
+        temperature: 0.85,
+        maxOutputTokens: 320,
       });
 
       return NextResponse.json({
@@ -159,8 +171,14 @@ export async function POST(req: NextRequest) {
           }
         : undefined,
       schema: EvaluateResponseSchema,
-      temperature: 0.45,
+      temperature: 0.4,
+      maxOutputTokens: 650,
     });
+
+    const inlineAudio = await tryInlineEdgeTts(
+      result.data.naturalVersion,
+      body.inlineTts
+    );
 
     return NextResponse.json({
       ok: true,
@@ -170,6 +188,8 @@ export async function POST(req: NextRequest) {
         wordChoiceFeedbackVi: result.data.wordChoiceFeedbackVi ?? null,
         keyPhraseToSave: result.data.keyPhraseToSave ?? null,
       },
+      audioBase64: inlineAudio?.audioBase64 ?? null,
+      audioMimeType: inlineAudio?.audioMimeType ?? null,
       model: result.model,
       latencyMs: result.latencyMs,
     });

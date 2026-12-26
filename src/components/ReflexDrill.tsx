@@ -51,7 +51,7 @@ export function ReflexDrill() {
   const [loaded, setLoaded] = useState(false);
 
   const [topicId, setTopicId] = useState<ReflexTopicId>("daily");
-  const [difficulty, setDifficulty] = useState<ReflexDifficulty>("B2");
+  const [difficulty, setDifficulty] = useState<ReflexDifficulty>("B1");
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [streak, setStreak] = useState(0);
 
@@ -243,6 +243,12 @@ export function ReflexDrill() {
           audioBase64: payload.audioBase64,
           mimeType: payload.mimeType,
           textInput: payload.textInput,
+          inlineTts: {
+            enabled: currentSettings.autoPlayPartner,
+            provider: currentSettings.ttsProvider,
+            voiceId: currentSettings.voiceId,
+            rate: currentSettings.speechRate,
+          },
         }),
       });
 
@@ -294,20 +300,36 @@ export function ReflexDrill() {
 
       if (currentSettings.autoPlayPartner) {
         setSpeakingTarget("natural");
-        setSpeakingProgress(currentSettings.progressiveCaptions ? 0 : 1);
-        voicePlayer.speak(evalData.naturalVersion, {
-          provider: currentSettings.ttsProvider,
-          voiceId: currentSettings.voiceId,
-          rate: currentSettings.speechRate,
-          apiHeaders: buildGeminiHeaders(currentSettings),
-          onProgress: (ratio) => {
+        setSpeakingProgress(1);
+        const callbacks = {
+          onStart: () => {
+            if (currentSettings.progressiveCaptions) setSpeakingProgress(0);
+          },
+          onProgress: (ratio: number) => {
             if (currentSettings.progressiveCaptions) setSpeakingProgress(ratio);
           },
           onEnd: () => {
             setSpeakingProgress(1);
             setSpeakingTarget(null);
           },
-        });
+        };
+        if (data.audioBase64) {
+          voicePlayer.playBase64(
+            data.audioBase64,
+            data.audioMimeType || "audio/mpeg",
+            evalData.naturalVersion,
+            currentSettings.speechRate,
+            callbacks
+          );
+        } else {
+          voicePlayer.speak(evalData.naturalVersion, {
+            provider: currentSettings.ttsProvider,
+            voiceId: currentSettings.voiceId,
+            rate: currentSettings.speechRate,
+            apiHeaders: buildGeminiHeaders(currentSettings),
+            ...callbacks,
+          });
+        }
       }
     } catch {
       setErrorMsg("Lỗi kết nối khi chấm câu. Thử gửi lại nhé.");
@@ -375,12 +397,15 @@ export function ReflexDrill() {
   function speakText(text: string, target: "natural" | "native") {
     voicePlayer.unlock();
     setSpeakingTarget(target);
-    setSpeakingProgress(settings.progressiveCaptions ? 0 : 1);
+    setSpeakingProgress(1);
     voicePlayer.speak(text, {
       provider: settings.ttsProvider,
       voiceId: settings.voiceId,
       rate: settings.speechRate,
       apiHeaders: buildGeminiHeaders(settings),
+      onStart: () => {
+        if (settings.progressiveCaptions) setSpeakingProgress(0);
+      },
       onProgress: (ratio) => {
         if (settings.progressiveCaptions) setSpeakingProgress(ratio);
       },

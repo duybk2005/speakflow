@@ -26,6 +26,23 @@ export function ProgressiveText({
     [text]
   );
 
+  // Weight each word by rough spoken duration (characters + pause punctuation)
+  const cumulativeWeights = useMemo(() => {
+    if (words.length === 0) return [];
+    const weights = words.map((w) => {
+      let cost = w.length + 2;
+      if (/[,.]/.test(w)) cost += 3;
+      if (/[?!]/.test(w)) cost += 4;
+      return cost;
+    });
+    const total = weights.reduce((acc, v) => acc + v, 0);
+    let running = 0;
+    return weights.map((v) => {
+      running += v;
+      return running / total;
+    });
+  }, [words]);
+
   const shouldTimerReveal = enabled && animateReveal && progress === undefined;
 
   const [revealedCount, setRevealedCount] = useState<number>(() =>
@@ -52,10 +69,13 @@ export function ProgressiveText({
   let visibleCount = words.length;
   if (enabled) {
     if (typeof progress === "number") {
-      visibleCount =
-        progress >= 1
-          ? words.length
-          : Math.max(1, Math.ceil(words.length * Math.max(0.02, progress)));
+      if (progress >= 1) {
+        visibleCount = words.length;
+      } else {
+        const target = Math.max(0.01, progress);
+        const foundIdx = cumulativeWeights.findIndex((w) => w >= target);
+        visibleCount = foundIdx === -1 ? words.length : Math.max(1, foundIdx + 1);
+      }
     } else if (animateReveal) {
       visibleCount = Math.min(words.length, Math.max(1, revealedCount));
     }

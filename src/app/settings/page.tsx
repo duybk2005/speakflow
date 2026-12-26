@@ -34,6 +34,7 @@ import {
   NATIVE_DROP_OPTIONS,
   PARTNER_STYLES,
   PRO_MODEL_PRESETS,
+  VOCAB_LEVEL_OPTIONS,
   VoiceProvider,
 } from "@/lib/types";
 
@@ -539,6 +540,31 @@ export default function SettingsPage() {
           <h2 className="text-sm font-semibold text-white">
             Cá nhân hóa Partner
           </h2>
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium text-zinc-300">
+            Mức độ từ vựng
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {VOCAB_LEVEL_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => updateField("vocabLevel", opt.value)}
+                className={`rounded-xl border px-2 py-2 text-center transition ${
+                  settings.vocabLevel === opt.value
+                    ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/10 bg-zinc-950/60 text-zinc-400"
+                }`}
+              >
+                <p className="text-[11px] font-semibold">{opt.shortLabel}</p>
+                <p className="mt-0.5 text-[9px] leading-tight opacity-80">
+                  {opt.desc}
+                </p>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-1.5">

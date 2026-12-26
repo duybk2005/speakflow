@@ -8,6 +8,8 @@ export type PartnerStyle =
 
 export type NativeDropFrequency = "low" | "medium" | "high";
 
+export type VocabLevel = "easy" | "medium" | "advanced";
+
 export type VocabSource = "code-switch" | "upgrade" | "native-drop" | "reflex";
 
 export type VocabMastery = "new" | "practicing" | "mastered";
@@ -163,6 +165,7 @@ export interface AppSettings {
   speechRate: number;
   autoPlayPartner: boolean;
   progressiveCaptions: boolean;
+  vocabLevel: VocabLevel;
   partnerStyle: PartnerStyle;
   nativeDropFrequency: NativeDropFrequency;
   userProfile: string;
@@ -179,11 +182,38 @@ export const DEFAULT_SETTINGS: AppSettings = {
   speechRate: 1.0,
   autoPlayPartner: true,
   progressiveCaptions: true,
+  vocabLevel: "easy",
   partnerStyle: "us-casual",
   nativeDropFrequency: "medium",
   userProfile: "",
   preferCopyPromptForPro: false,
 };
+
+export const VOCAB_LEVEL_OPTIONS: {
+  value: VocabLevel;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}[] = [
+  {
+    value: "easy",
+    label: "Dễ hiểu (A2–B1)",
+    shortLabel: "Dễ hiểu",
+    desc: "Từ cơ bản, câu ngắn, gần gũi",
+  },
+  {
+    value: "medium",
+    label: "Giao tiếp (B1–B2)",
+    shortLabel: "Giao tiếp",
+    desc: "Từ thông dụng & cụm động từ hay dùng",
+  },
+  {
+    value: "advanced",
+    label: "Nâng cao (B2–C1)",
+    shortLabel: "Nâng cao",
+    desc: "Từ đắt giá, idiom & slang bản xứ",
+  },
+];
 
 export const FAST_MODEL_PRESETS = [
   { id: "gemini-3.5-flash-lite", label: "3.5 Flash-Lite (Khuyên dùng)" },

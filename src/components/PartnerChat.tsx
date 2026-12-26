@@ -30,6 +30,7 @@ import {
   loadSettings,
   loadVocab,
   saveSessions,
+  saveSettings,
   upsertVocabItem,
 } from "@/lib/storage";
 import {
@@ -42,7 +43,9 @@ import {
   NativeDropItem,
   PARTNER_STYLES,
   SCENARIO_PRESETS,
+  VOCAB_LEVEL_OPTIONS,
   VocabItem,
+  VocabLevel,
   WordChoiceUpgrade,
 } from "@/lib/types";
 import { DeepCoachingModal } from "@/components/DeepCoachingModal";
@@ -132,25 +135,56 @@ export function PartnerChat() {
     await saveSessions(next);
   }
 
-  async function speakReply(text: string, turnId: string, overrideSettings?: AppSettings) {
+  async function speakReply(
+    text: string,
+    turnId: string,
+    overrideSettings?: AppSettings,
+    inlineAudio?: { audioBase64?: string | null; audioMimeType?: string | null }
+  ) {
     const s = overrideSettings ?? settings;
     setSpeakingTurnId(turnId);
-    setSpeakingProgress(s.progressiveCaptions ? 0 : 1);
-    await voicePlayer.speak(text, {
-      provider: s.ttsProvider,
-      voiceId: s.voiceId,
-      rate: s.speechRate,
-      apiHeaders: buildGeminiHeaders(s),
-      onProgress: (ratio) => {
+    // Do NOT freeze text at word 1 while waiting for audio network fetch;
+    // start progressive reveal strictly inside onStart when audio actually plays.
+    setSpeakingProgress(1);
+
+    const callbacks = {
+      onStart: () => {
+        if (s.progressiveCaptions) setSpeakingProgress(0);
+      },
+      onProgress: (ratio: number) => {
         if (s.progressiveCaptions) setSpeakingProgress(ratio);
       },
       onEnd: () => {
         setSpeakingProgress(1);
         setSpeakingTurnId((cur) => (cur === turnId ? null : cur));
       },
-    });
+    };
+
+    if (inlineAudio?.audioBase64) {
+      await voicePlayer.playBase64(
+        inlineAudio.audioBase64,
+        inlineAudio.audioMimeType || "audio/mpeg",
+        text,
+        s.speechRate,
+        callbacks
+      );
+    } else {
+      await voicePlayer.speak(text, {
+        provider: s.ttsProvider,
+        voiceId: s.voiceId,
+        rate: s.speechRate,
+        apiHeaders: buildGeminiHeaders(s),
+        ...callbacks,
+      });
+    }
     setSpeakingProgress(1);
     setSpeakingTurnId((cur) => (cur === turnId ? null : cur));
+  }
+
+  async function handleSelectVocabLevel(level: VocabLevel) {
+    const next = { ...settings, vocabLevel: level };
+    setSettings(next);
+    await saveSettings(next);
   }
 
   async function handleStartScenario(scenarioText: string) {
@@ -176,8 +210,15 @@ export function PartnerChat() {
           action: "start",
           scenario: trimmed,
           style: currentSettings.partnerStyle,
+          vocabLevel: currentSettings.vocabLevel,
           userProfile: currentSettings.userProfile,
           vaultFocusWords: getFocusWords(),
+          inlineTts: {
+            enabled: currentSettings.autoPlayPartner,
+            provider: currentSettings.ttsProvider,
+            voiceId: currentSettings.voiceId,
+            rate: currentSettings.speechRate,
+          },
         }),
       });
       const data = await res.json();
@@ -213,7 +254,10 @@ export function PartnerChat() {
       setShowDiagnostics(false);
 
       if (currentSettings.autoPlayPartner) {
-        speakReply(firstTurn.text, firstTurn.id, currentSettings);
+        speakReply(firstTurn.text, firstTurn.id, currentSettings, {
+          audioBase64: data.audioBase64,
+          audioMimeType: data.audioMimeType,
+        });
       }
     } catch {
       setErrorMsg("Không thể kết nối máy chủ. Thử lại sau vài giây nhé.");
@@ -255,10 +299,11 @@ export function PartnerChat() {
           action: "turn",
           scenario: activeSession.scenario,
           style: activeSession.style,
+          vocabLevel: currentSettings.vocabLevel,
           userProfile: currentSettings.userProfile,
           nativeDropFrequency: currentSettings.nativeDropFrequency,
           userTurnNumber: userTurnsSoFar + 1,
-          history: activeSession.turns.slice(-10).map((t) => ({
+          history: activeSession.turns.slice(-6).map((t) => ({
             role: t.role,
             text: t.text,
           })),
@@ -267,6 +312,12 @@ export function PartnerChat() {
           textInput: payload.textInput,
           activeChallengePhrase,
           vaultFocusWords: getFocusWords(),
+          inlineTts: {
+            enabled: currentSettings.autoPlayPartner,
+            provider: currentSettings.ttsProvider,
+            voiceId: currentSettings.voiceId,
+            rate: currentSettings.speechRate,
+          },
         }),
       });
 
@@ -363,7 +414,10 @@ export function PartnerChat() {
       setVocab(nextVocab);
 
       if (currentSettings.autoPlayPartner) {
-        speakReply(assistantTurn.text, assistantTurn.id, currentSettings);
+        speakReply(assistantTurn.text, assistantTurn.id, currentSettings, {
+          audioBase64: data.audioBase64,
+          audioMimeType: data.audioMimeType,
+        });
       }
     } catch {
       setErrorMsg("Có lỗi kết nối. Bạn thử nói hoặc gửi lại nhé.");
@@ -615,6 +669,24 @@ export function PartnerChat() {
             Chỉnh →
           </span>
         </Link>
+
+        {/* 1-tap Vocab Level pills */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#121216] p-1">
+          {VOCAB_LEVEL_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => handleSelectVocabLevel(opt.value)}
+              className={`rounded-lg py-1.5 text-[11px] font-medium transition ${
+                settings.vocabLevel === opt.value
+                  ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {opt.shortLabel}
+            </button>
+          ))}
+        </div>
 
         {errorMsg && (
           <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">

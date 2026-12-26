@@ -10,6 +10,7 @@ import {
   buildStartSessionPrompt,
   shouldDropNativePhrase,
 } from "@/lib/prompts";
+import { tryInlineEdgeTts } from "@/lib/tts-server";
 
 const StyleSchema = z.enum([
   "us-casual",
@@ -18,20 +19,34 @@ const StyleSchema = z.enum([
   "professional",
 ]);
 
+const VocabLevelSchema = z.enum(["easy", "medium", "advanced"]);
+
+const InlineTtsSchema = z
+  .object({
+    enabled: z.boolean(),
+    provider: z.enum(["edge", "gemini", "browser"]),
+    voiceId: z.string(),
+    rate: z.number(),
+  })
+  .optional();
+
 const FrequencySchema = z.enum(["low", "medium", "high"]);
 
 const StartActionSchema = z.object({
   action: z.literal("start"),
   scenario: z.string().trim().min(1).max(400),
   style: StyleSchema.default("us-casual"),
+  vocabLevel: VocabLevelSchema.default("easy"),
   userProfile: z.string().max(600).optional(),
   vaultFocusWords: z.array(z.string()).max(10).optional(),
+  inlineTts: InlineTtsSchema,
 });
 
 const TurnActionSchema = z.object({
   action: z.literal("turn"),
   scenario: z.string().trim().min(1).max(400),
   style: StyleSchema.default("us-casual"),
+  vocabLevel: VocabLevelSchema.default("easy"),
   userProfile: z.string().max(600).optional(),
   nativeDropFrequency: FrequencySchema.default("medium"),
   userTurnNumber: z.number().int().min(1),
@@ -49,6 +64,7 @@ const TurnActionSchema = z.object({
   textInput: z.string().trim().max(1000).optional(),
   activeChallengePhrase: z.string().trim().max(120).optional(),
   vaultFocusWords: z.array(z.string()).max(10).optional(),
+  inlineTts: InlineTtsSchema,
 });
 
 const ChatRequestSchema = z.discriminatedUnion("action", [
@@ -118,6 +134,7 @@ export async function POST(req: NextRequest) {
       const { systemInstruction, userPrompt } = buildStartSessionPrompt({
         scenario: body.scenario,
         style: body.style,
+        vocabLevel: body.vocabLevel,
         userProfile: body.userProfile,
         vaultFocusWords: body.vaultFocusWords,
       });
@@ -128,13 +145,21 @@ export async function POST(req: NextRequest) {
         systemInstruction,
         userPrompt,
         schema: StartResponseSchema,
-        temperature: 0.85,
+        temperature: 0.8,
+        maxOutputTokens: 400,
       });
+
+      const inlineAudio = await tryInlineEdgeTts(
+        result.data.partnerReply,
+        body.inlineTts
+      );
 
       return NextResponse.json({
         ok: true,
         partnerReply: result.data.partnerReply,
         replyHints: result.data.replyHints,
+        audioBase64: inlineAudio?.audioBase64 ?? null,
+        audioMimeType: inlineAudio?.audioMimeType ?? null,
         model: result.model,
         latencyMs: result.latencyMs,
       });
@@ -155,6 +180,7 @@ export async function POST(req: NextRequest) {
     const { systemInstruction, userPrompt } = buildPartnerTurnPrompt({
       scenario: body.scenario,
       style: body.style,
+      vocabLevel: body.vocabLevel,
       userProfile: body.userProfile,
       history: body.history,
       shouldTriggerNativeDrop: triggerDrop,
@@ -175,8 +201,14 @@ export async function POST(req: NextRequest) {
           }
         : undefined,
       schema: TurnResponseSchema,
-      temperature: 0.75,
+      temperature: 0.7,
+      maxOutputTokens: 700,
     });
+
+    const inlineAudio = await tryInlineEdgeTts(
+      result.data.partnerReply,
+      body.inlineTts
+    );
 
     return NextResponse.json({
       ok: true,
@@ -187,6 +219,8 @@ export async function POST(req: NextRequest) {
       nativeDrop: result.data.nativeDrop ?? null,
       replyHints: result.data.replyHints,
       challengeCompleted: result.data.challengeCompleted,
+      audioBase64: inlineAudio?.audioBase64 ?? null,
+      audioMimeType: inlineAudio?.audioMimeType ?? null,
       model: result.model,
       latencyMs: result.latencyMs,
     });

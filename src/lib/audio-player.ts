@@ -97,6 +97,7 @@ class VoicePlayer {
       try {
         this.audioEl.pause();
         this.audioEl.currentTime = 0;
+        this.audioEl.volume = 1;
       } catch {
         // ignore
       }
@@ -113,6 +114,131 @@ class VoicePlayer {
       } catch {
         // ignore
       }
+    }
+  }
+
+  private playAudioBlob(
+    blob: Blob,
+    text: string,
+    rate: number,
+    opts: Pick<SpeakOptions, "onStart" | "onProgress" | "onEnd">,
+    allowBrowserFallback: boolean
+  ): Promise<{ ok: boolean; usedFallback: boolean; error?: string }> {
+    const el = this.ensureAudioEl();
+    if (!el) {
+      return Promise.resolve({
+        ok: false,
+        usedFallback: false,
+        error: "Không khởi tạo được trình phát audio.",
+      });
+    }
+
+    const url = URL.createObjectURL(blob);
+    this.activeObjectUrl = url;
+    el.src = url;
+    el.muted = false;
+    el.volume = 1;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean, usedFallback: boolean, error?: string) => {
+        if (settled) return;
+        settled = true;
+        this.clearTimers();
+        el.volume = 1;
+        if (this.activeObjectUrl === url) {
+          URL.revokeObjectURL(url);
+          this.activeObjectUrl = null;
+        }
+        opts.onProgress?.(1);
+        opts.onEnd?.();
+        resolve({ ok, usedFallback, error });
+      };
+
+      el.onended = () => finish(true, false);
+      el.onerror = () => finish(false, false, "Audio playback error");
+
+      el.play()
+        .then(() => {
+          opts.onStart?.();
+          const tick = () => {
+            if (settled) return;
+            if (el.duration && Number.isFinite(el.duration) && el.duration > 0) {
+              // Smoothly fade out last 60ms to prevent trailing hiss/click on iPhone speakers
+              const remaining = el.duration - el.currentTime;
+              if (el.duration > 0.3 && remaining <= 0.06) {
+                el.volume = Math.max(0.02, remaining / 0.06);
+              } else if (el.volume < 1) {
+                el.volume = 1;
+              }
+              if (opts.onProgress) {
+                const effective =
+                  (el.currentTime - 0.04) / Math.max(0.25, el.duration - 0.28);
+                opts.onProgress(Math.max(0, Math.min(1, effective)));
+              }
+            }
+            this.progressRafId = requestAnimationFrame(tick);
+          };
+          this.progressRafId = requestAnimationFrame(tick);
+        })
+        .catch(async (err) => {
+          if (!allowBrowserFallback) {
+            finish(
+              false,
+              false,
+              err instanceof Error ? err.message : "Autoplay blocked"
+            );
+            return;
+          }
+          const fallback = await this.speakWithBrowser(
+            text,
+            rate,
+            opts.onStart,
+            undefined,
+            opts.onProgress
+          );
+          finish(
+            fallback.ok,
+            true,
+            err instanceof Error ? err.message : "Autoplay blocked"
+          );
+        });
+    });
+  }
+
+  /**
+   * Immediately play pre-synthesized inline audio returned inside /api/chat or /api/reflex
+   * with zero extra network round-trip.
+   */
+  async playBase64(
+    base64: string,
+    mimeType: string,
+    text: string,
+    rate: number,
+    opts: Pick<SpeakOptions, "onStart" | "onProgress" | "onEnd">
+  ): Promise<{ ok: boolean; usedFallback: boolean; error?: string }> {
+    this.stop();
+    try {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mimeType || "audio/mpeg" });
+      return await this.playAudioBlob(blob, text, rate, opts, true);
+    } catch (err) {
+      const fallback = await this.speakWithBrowser(
+        text,
+        rate,
+        opts.onStart,
+        opts.onEnd,
+        opts.onProgress
+      );
+      return {
+        ok: fallback.ok,
+        usedFallback: true,
+        error: err instanceof Error ? err.message : "Invalid inline audio",
+      };
     }
   }
 
@@ -230,64 +356,7 @@ class VoicePlayer {
       }
 
       const blob = await response.blob();
-      const el = this.ensureAudioEl();
-      if (!el) {
-        throw new Error("Không khởi tạo được trình phát audio.");
-      }
-
-      const url = URL.createObjectURL(blob);
-      this.activeObjectUrl = url;
-      el.src = url;
-      el.muted = false;
-
-      return await new Promise((resolve) => {
-        let settled = false;
-        const finish = (ok: boolean, usedFallback: boolean, error?: string) => {
-          if (settled) return;
-          settled = true;
-          this.clearTimers();
-          if (this.activeObjectUrl === url) {
-            URL.revokeObjectURL(url);
-            this.activeObjectUrl = null;
-          }
-          opts.onProgress?.(1);
-          opts.onEnd?.();
-          resolve({ ok, usedFallback, error });
-        };
-
-        el.onended = () => finish(true, false);
-        el.onerror = () => finish(false, false, "Audio playback error");
-
-        el.play()
-          .then(() => {
-            opts.onStart?.();
-            if (opts.onProgress) {
-              const tick = () => {
-                if (settled) return;
-                if (el.duration && Number.isFinite(el.duration) && el.duration > 0) {
-                  const ratio = Math.min(1, el.currentTime / el.duration + 0.03);
-                  opts.onProgress?.(ratio);
-                }
-                this.progressRafId = requestAnimationFrame(tick);
-              };
-              this.progressRafId = requestAnimationFrame(tick);
-            }
-          })
-          .catch(async (err) => {
-            const fallback = await this.speakWithBrowser(
-              text,
-              opts.rate,
-              opts.onStart,
-              undefined,
-              opts.onProgress
-            );
-            finish(
-              fallback.ok,
-              true,
-              err instanceof Error ? err.message : "Autoplay blocked"
-            );
-          });
-      });
+      return await this.playAudioBlob(blob, text, opts.rate, opts, true);
     } catch (err) {
       const message = err instanceof Error ? err.message : "TTS failed";
       const fallback = await this.speakWithBrowser(

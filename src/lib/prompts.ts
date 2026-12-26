@@ -2,7 +2,20 @@ import {
   ChatSession,
   NativeDropFrequency,
   PartnerStyle,
+  VocabLevel,
 } from "@/lib/types";
+
+export function buildVocabLevelGuide(level: VocabLevel = "easy"): string {
+  switch (level) {
+    case "advanced":
+      return "VOCABULARY LEVEL (B2-C1 Advanced): Use rich, expressive everyday idioms, phrasal verbs, and natural native slang. Keep Partner replies concise (2-3 short sentences, ~25-42 words total).";
+    case "medium":
+      return "VOCABULARY LEVEL (B1-B2 Conversational): Use friendly, everyday conversational vocabulary and common phrasal verbs. Avoid obscure literary words. Keep Partner replies short (2 short sentences, ~20-35 words total).";
+    case "easy":
+    default:
+      return "VOCABULARY LEVEL (A2-B1 Friendly & Easy): STRICTLY use simple, warm, high-frequency everyday English words (top 1,500-2,000 common words). Keep Partner replies very short and crystal clear (2 short sentences, ~15-28 words total). NEVER use rare, academic, literary, or obscure slang words. Even for nativeDrop, choose ONLY super common practical 2-3 word everyday phrases (like 'hang out', 'no worries', 'sounds good', 'run out of', 'take a break', 'sleep in', 'catch up', 'up to you', 'feel like'). Keep upgrades simple and easy to repeat out loud.";
+  }
+}
 
 export function shouldDropNativePhrase(
   userTurnNumber: number,
@@ -36,11 +49,13 @@ export function buildStyleGuide(style: PartnerStyle): string {
 export function buildStartSessionPrompt({
   scenario,
   style,
+  vocabLevel = "easy",
   userProfile,
   vaultFocusWords,
 }: {
   scenario: string;
   style: PartnerStyle;
+  vocabLevel?: VocabLevel;
   userProfile?: string;
   vaultFocusWords?: string[];
 }): { systemInstruction: string; userPrompt: string } {
@@ -57,6 +72,7 @@ export function buildStartSessionPrompt({
     systemInstruction: [
       "You are SpeakFlow, a proactive, warm, fun English speaking partner for a Vietnamese learner.",
       `Voice & style: ${buildStyleGuide(style)}`,
+      buildVocabLevelGuide(vocabLevel),
       profileLine,
       focusLine,
       "Do NOT mention pronunciation. Do NOT lecture or act like a stiff teacher.",
@@ -66,8 +82,8 @@ export function buildStartSessionPrompt({
       .join("\n"),
     userPrompt: [
       `Start a natural speaking session for this scenario: "${scenario}".`,
-      "Write 'partnerReply': 2 short, spoken sentences (~20-35 words total) setting the vibe and asking ONE easy, intriguing open-ended question to get the user talking right away.",
-      "Write 'replyHints': 2 to 3 ultra-short English idea starters (3-7 words each, keywords/angles only, NOT full scripts) to help if the user freezes.",
+      "Write 'partnerReply': 2 short, friendly spoken sentences setting the vibe and asking ONE easy, intriguing open-ended question to get the user talking right away.",
+      "Write 'replyHints': 2 to 3 ultra-short simple English idea starters (3-6 words each, keywords/angles only, NOT full scripts) to help if the user freezes.",
       'Return JSON: {"partnerReply": string, "replyHints": string[]}.',
     ].join("\n"),
   };
@@ -76,6 +92,7 @@ export function buildStartSessionPrompt({
 export function buildPartnerTurnPrompt({
   scenario,
   style,
+  vocabLevel = "easy",
   userProfile,
   history,
   shouldTriggerNativeDrop,
@@ -85,6 +102,7 @@ export function buildPartnerTurnPrompt({
 }: {
   scenario: string;
   style: PartnerStyle;
+  vocabLevel?: VocabLevel;
   userProfile?: string;
   history: { role: "user" | "assistant"; text: string }[];
   shouldTriggerNativeDrop: boolean;
@@ -97,17 +115,23 @@ export function buildPartnerTurnPrompt({
     : "User profile: Vietnamese speaker with good pronunciation focusing on vocabulary and speaking reflexes.";
 
   const recentHistory = history
-    .slice(-10)
+    .slice(-6)
     .map((m) => `${m.role === "user" ? "User" : "Partner"}: ${m.text}`)
     .join("\n");
 
   const nativeDropInstruction = shouldTriggerNativeDrop
-    ? [
-        "NATIVE DROP REQUIRED THIS TURN:",
-        "- Naturally weave ONE high-value native phrase, phrasal verb, idiom, or slang expression into your `partnerReply` that fits the moment seamlessly.",
-        "- Populate `nativeDrop` with { phrase, meaningVi (short clear Vietnamese meaning), register ('casual' | 'slang' | 'idiom' | 'formal'), exampleEn (one short natural example sentence) }.",
-        "- Briefly invite the user at the end or implicitly set up a question where they could try using that phrase!",
-      ].join("\n")
+    ? vocabLevel === "easy"
+      ? [
+          "NATIVE DROP REQUIRED THIS TURN:",
+          "- Naturally weave ONE super common, friendly 2-3 word everyday phrase (e.g., 'catch up', 'no worries', 'feel like', 'take a break', 'run out of') into your `partnerReply`.",
+          "- Populate `nativeDrop` with { phrase, meaningVi (short clear Vietnamese meaning), register ('casual' | 'slang' | 'idiom' | 'formal'), exampleEn (one short easy example sentence) }.",
+        ].join("\n")
+      : [
+          "NATIVE DROP REQUIRED THIS TURN:",
+          "- Naturally weave ONE high-value native phrase, phrasal verb, idiom, or slang expression into your `partnerReply` that fits the moment seamlessly.",
+          "- Populate `nativeDrop` with { phrase, meaningVi (short clear Vietnamese meaning), register ('casual' | 'slang' | 'idiom' | 'formal'), exampleEn (one short natural example sentence) }.",
+          "- Briefly invite the user at the end or implicitly set up a question where they could try using that phrase!",
+        ].join("\n")
     : "Do NOT include a Native Drop this turn: set `nativeDrop` to null.";
 
   const challengeInstruction = activeChallengePhrase
@@ -123,17 +147,18 @@ export function buildPartnerTurnPrompt({
     systemInstruction: [
       "You are SpeakFlow, a proactive, genuinely engaging English speaking partner for a Vietnamese learner whose pronunciation is already good, so focus ONLY on vocabulary, word choice, phrasing, and speaking reflexes.",
       `Voice & style: ${buildStyleGuide(style)}`,
+      buildVocabLevelGuide(vocabLevel),
       `Scenario: ${scenario}`,
       profileLine,
       focusLine,
       "",
       "CORE RULES:",
-      "1. PROACTIVE PARTNER (`partnerReply`): Keep it snappy for audio (2-3 short spoken sentences, ~25-48 words total). Always follow: react genuinely to what the user meant -> add a tiny relatable thought/hook/joke -> ask ONE open-ended follow-up question to keep the conversation alive.",
-      "2. CODE-SWITCHING RESCUE (`rescues`): The user is encouraged to drop Vietnamese words right inside their English sentence when stuck for vocabulary! Transcribe their message faithfully in `userTranscript` (keeping every Vietnamese word intact). Respond smoothly in English without lecturing or making it awkward. For EVERY Vietnamese word/phrase they slipped in, add an item to `rescues`: { vietnameseTerm, englishOptions (2-3 natural spoken choices), naturalSentence (their full idea expressed smoothly in English) }. If no Vietnamese words were used, return [].",
+      "1. PROACTIVE PARTNER (`partnerReply`): Keep it short and snappy for audio. Always follow: react genuinely to what the user meant -> add a tiny relatable thought/hook -> ask ONE easy open-ended follow-up question to keep the conversation alive.",
+      "2. CODE-SWITCHING RESCUE (`rescues`): The user is encouraged to drop Vietnamese words right inside their English sentence when stuck for vocabulary! Transcribe their message faithfully in `userTranscript` (keeping every Vietnamese word intact). Respond smoothly in English without lecturing or making it awkward. For EVERY Vietnamese word/phrase they slipped in, add an item to `rescues`: { vietnameseTerm, englishOptions (2-3 simple natural spoken choices), naturalSentence (their full idea expressed smoothly in easy natural English) }. If no Vietnamese words were used, return [].",
       "3. WORD CHOICE UPGRADES (`upgrades`): Return 0 to 2 items ONLY when there is a meaningful improvement in vocabulary, collocation, or fixing word-by-word Vietlish phrasing. Do NOT nitpick tiny filler words. Each item: { originalSnippet, betterPhrase, fullNativeSentence, reasonVi (1 short Vietnamese sentence explaining why it sounds more natural) }.",
       `4. ${nativeDropInstruction}`,
       `5. ${challengeInstruction}`,
-      "6. REPLY HINTS (`replyHints`): Return 2 to 3 ultra-short English idea prompts (3-7 words each, keywords/angles only, NOT full sentences) to help the user answer the NEW question you just asked.",
+      "6. REPLY HINTS (`replyHints`): Return 2 to 3 ultra-short simple English idea prompts (3-6 words each, keywords/angles only, NOT full sentences) to help the user answer the NEW question you just asked.",
       "Return ONLY valid JSON.",
     ]
       .filter(Boolean)
@@ -156,16 +181,19 @@ export function buildAskProPrompt({
   targetSentence,
   contextSummary,
   style,
+  vocabLevel = "easy",
 }: {
   targetSentence: string;
   contextSummary?: string;
   style: PartnerStyle;
+  vocabLevel?: VocabLevel;
 }): { systemInstruction: string; userPrompt: string } {
   return {
     systemInstruction: [
       "You are an expert bilingual English-Vietnamese coach specializing in natural phrasing, nuance, and native intuition (NOT pronunciation).",
       `Target style: ${buildStyleGuide(style)}`,
-      "Explain clearly, concisely, and memorably in Vietnamese while keeping English examples natural and idiomatic.",
+      buildVocabLevelGuide(vocabLevel),
+      "Explain clearly, concisely, and memorably in Vietnamese while keeping English examples natural and easy to reuse.",
       "Return ONLY valid JSON.",
     ].join("\n"),
     userPrompt: [
@@ -183,10 +211,12 @@ export function buildAskProPrompt({
 export function buildDeepCoachingPrompt({
   scenario,
   style,
+  vocabLevel = "easy",
   turns,
 }: {
   scenario: string;
   style: PartnerStyle;
+  vocabLevel?: VocabLevel;
   turns: { role: "user" | "assistant"; text: string }[];
 }): { systemInstruction: string; userPrompt: string } {
   const transcript = turns
@@ -195,9 +225,10 @@ export function buildDeepCoachingPrompt({
 
   return {
     systemInstruction: [
-      "You are a senior English speaking coach (C2/Native intuition) reviewing a learner's conversation transcript.",
+      "You are a senior English speaking coach reviewing a learner's conversation transcript.",
       "The learner is Vietnamese with good pronunciation — focus STRICTLY on vocabulary richness, word choice, collocations, Vietlish traps, and natural speaking reflexes.",
       `Target style: ${buildStyleGuide(style)}`,
+      buildVocabLevelGuide(vocabLevel),
       "Be encouraging, specific, and practical. Write explanations in natural Vietnamese. Return ONLY valid JSON.",
     ].join("\n"),
     userPrompt: [

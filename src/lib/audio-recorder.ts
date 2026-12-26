@@ -86,13 +86,17 @@ export class VoiceRecorder {
     this.stream = stream;
 
     const detected = detectSupportedMimeType();
-    const options: MediaRecorderOptions | undefined = detected
-      ? { mimeType: detected }
-      : undefined;
-
-    const recorder = options
-      ? new MediaRecorder(stream, options)
-      : new MediaRecorder(stream);
+    let recorder: MediaRecorder;
+    try {
+      const options: MediaRecorderOptions = detected
+        ? { mimeType: detected, audioBitsPerSecond: 32000 }
+        : { audioBitsPerSecond: 32000 };
+      recorder = new MediaRecorder(stream, options);
+    } catch {
+      recorder = detected
+        ? new MediaRecorder(stream, { mimeType: detected })
+        : new MediaRecorder(stream);
+    }
 
     this.mediaRecorder = recorder;
     this.activeMimeType = recorder.mimeType || detected || "audio/mp4";
